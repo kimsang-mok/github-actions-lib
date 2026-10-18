@@ -3,6 +3,16 @@ name: Release (npm)
 on:
   push:
     branches: [main]
+  workflow_dispatch:          # "Run workflow" button / `gh workflow run`
+    inputs:
+      release-version:
+        description: "Release version (empty = current version without -SNAPSHOT)"
+        type: string
+        default: ""
+      next-snapshot-version:
+        description: "Next snapshot version (empty = patch + 1)"
+        type: string
+        default: ""
 
 jobs:
   ci:
@@ -12,4 +22,7 @@ jobs:
       build-tool: npm   # auto-detected from package.json
       runtime-version: "20"
       skip-tests: false
+      release-mode: in-place  # git-flow | in-place | none
+      release-version: ${{ inputs.release-version }}
+      next-snapshot-version: ${{ inputs.next-snapshot-version }}
     secrets: inherit

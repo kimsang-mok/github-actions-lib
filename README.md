@@ -31,6 +31,7 @@ Detection can be overridden with the `build-tool` input (`maven|gradle|npm|pytho
   docker-build/                # checkout + routed build + docker build/push
   docker-promote/              # re-tag & push an existing image
   release/                     # git-flow release finish (routes version-bump)
+  release-in-place/            # release commits + tag on the current branch
   post-process/                # always-run summary / notification
 ```
 
@@ -61,8 +62,9 @@ jobs:
       # build-tool: auto      # or maven | gradle | npm | python
       # runtime-version: '21' # JDK / Node / Python version (per-tool default otherwise)
       # working-directory: .
-      # release-branch: main
-      # develop-branch: develop
+      # release-mode: git-flow  # or in-place | none (see "Release modes")
+      # release-branch: main    # git-flow only
+      # develop-branch: develop # git-flow only
     secrets: inherit # needs REGISTRY_USERNAME, REGISTRY_PASSWORD (+ RELEASE_GIT_TOKEN)
 ```
 
@@ -80,10 +82,12 @@ Add a `Dockerfile` (path configurable via the `dockerfile` input) in
 | `image-name`        | (required)   | Image name without registry/tag                           |
 | `registry`          | `ghcr.io`    | Container registry host                                   |
 | `dockerfile`        | `Dockerfile` | Dockerfile path, relative to`working-directory`           |
-| `release-branch`    | `main`       | Receives the released (non-SNAPSHOT) version              |
-| `develop-branch`    | `develop`    | Receives the next development snapshot                    |
+| `release-mode`      | `git-flow`   | `git-flow` \| `in-place` \| `none` (see Release modes)     |
+| `release-version`   | `""`         | Explicit release version (empty = strip `-SNAPSHOT`)      |
+| `next-snapshot-version` | `""`     | Explicit next snapshot (empty = patch + 1)                |
+| `release-branch`    | `main`       | git-flow only: receives the released version              |
+| `develop-branch`    | `develop`    | git-flow only: receives the next development snapshot     |
 | `skip-tests`        | `true`       | Skip unit tests during the build stage                    |
-| `skip-release`      | `false`      | Skip the release (close version) stage                    |
 | `skip-promote`      | `false`      | Skip the docker promote stage                             |
 
 ### Secrets
@@ -104,6 +108,30 @@ Add a `Dockerfile` (path configurable via the `dockerfile` input) in
 | `image-ref`        | Pushed CI image reference        |
 | `released-version` | Version released by the pipeline |
 
+## Release modes
+
+| `release-mode` | What the release stage does |
+| -------------- | --------------------------- |
+| `git-flow`     | Default. Cuts `release/<version>` from `develop-branch`, stamps the release version, merges into `release-branch` and tags, merges back into `develop-branch` and bumps it to the next snapshot. |
+| `in-place`     | Works directly on the branch being built, no other branches or merges. Two commits - `release version X` and `update snapshot version Y` - and an annotated tag `vX` on the first, pushed atomically. |
+| `none`         | Build and push the CI image only. No git writes, no promote. |
+
+`in-place` notes:
+
+- Both commits carry `[skip ci]` so they do not re-trigger a `push` pipeline.
+- The token (`RELEASE_GIT_TOKEN`, else `GITHUB_TOKEN`) must be allowed to push
+  directly to the branch; a branch that requires PRs needs a bypass rule.
+- The run must be on a branch, and the run fails if tag `vX` already exists.
+- The CI image is built before the release commits, so it contains the
+  `-SNAPSHOT` build; it is then promoted to the bare release version.
+
+## Manual runs
+
+Callers can add `workflow_dispatch` (see `examples/`) to get a **Run workflow**
+button, or run `gh workflow run <name> --ref <branch> -f release-version=1.2.0`.
+The release is cut from the branch selected in the dropdown (in-place) or from
+`develop-branch` (git-flow).
+
 ## Conventions
 
 - **Version must be set** in the project manifest (Gradle: `version =` in
@@ -112,9 +140,9 @@ Add a `Dockerfile` (path configurable via the `dockerfile` input) in
   bare released version plus `latest`.
 - **Test reports** are uploaded from the provider-specific location
   (`target/surefire-reports`, `build/test-results`, `junit.xml`).
-- The release stage assumes a classic **git-flow** layout: a `develop` branch
-  and a `release/<version>` branch that is merged into `main` and back into
-  `develop`.
+- The default `git-flow` release mode assumes a `develop` branch and a
+  `release/<version>` branch that is merged into `main` and back into
+  `develop`. Use `release-mode: in-place` if you do not have this layout.
 
 ## Notes / limitations
 

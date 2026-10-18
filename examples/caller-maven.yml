@@ -2,6 +2,16 @@ name: Release (Maven)
 on:
   push:
     branches: [main]
+  workflow_dispatch:          # "Run workflow" button / `gh workflow run`
+    inputs:
+      release-version:
+        description: "Release version (empty = current version without -SNAPSHOT)"
+        type: string
+        default: ""
+      next-snapshot-version:
+        description: "Next snapshot version (empty = patch + 1)"
+        type: string
+        default: ""
 
 jobs:
   ci:
@@ -10,4 +20,7 @@ jobs:
       image-name: my-org/my-java-app
       build-tool: maven   # auto-detected from pom.xml
       runtime-version: "21"
+      release-mode: in-place  # git-flow | in-place | none
+      release-version: ${{ inputs.release-version }}
+      next-snapshot-version: ${{ inputs.next-snapshot-version }}
     secrets: inherit

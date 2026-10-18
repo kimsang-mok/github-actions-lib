@@ -42,22 +42,34 @@ on:
         description: "Path to the Dockerfile, relative to working-directory"
         type: string
         default: "Dockerfile"
+      release-mode:
+        description: >
+          How the version is closed: "git-flow" (release/<version> branch merged
+          into release-branch and develop-branch, tagged), "in-place" (two
+          commits - release version, next snapshot - plus a tag, directly on the
+          branch being built) or "none" (build and push the CI image only).
+        type: string
+        default: "git-flow"
+      release-version:
+        description: "Explicit release version. Empty strips -SNAPSHOT from the current version."
+        type: string
+        default: ""
+      next-snapshot-version:
+        description: "Explicit next snapshot version. Empty increments the patch."
+        type: string
+        default: ""
       release-branch:
-        description: "Branch that receives released (non-SNAPSHOT) version"
+        description: "git-flow only: branch that receives the released (non-SNAPSHOT) version"
         type: string
         default: "main"
       develop-branch:
-        description: "Branch that receives the next development snapshot"
+        description: "git-flow only: branch that receives the next development snapshot"
         type: string
         default: "develop"
       skip-tests:
         description: "Skip unit tests during the build stage"
         type: boolean
         default: true
-      skip-release:
-        description: "Skip the release (close version) stage"
-        type: boolean
-        default: false
       skip-promote:
         description: "Skip the docker promote stage"
         type: boolean
@@ -97,6 +109,12 @@ jobs:
     outputs:
       build-tool: ${{ steps.detect.outputs.build-tool }}
     steps:
+      - name: Validate release-mode
+        if: ${{ !contains(fromJSON('["git-flow","in-place","none"]'), inputs.release-mode) }}
+        run: |
+          echo "::error::Invalid release-mode '${{ inputs.release-mode }}'. Use git-flow, in-place or none."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -154,19 +172,20 @@ jobs:
           skip-tests: ${{ inputs.skip-tests }}
 
   # ---------------------------------------------------------------------------
-  # Close the version (git-flow release finish)
+  # Close the version (git-flow release finish, or in-place release commits)
   # ---------------------------------------------------------------------------
   release:
     name: Close Version / Release
     needs: [detect, initialization, docker-build]
-    if: ${{ !inputs.skip-release }}
+    if: ${{ inputs.release-mode != 'none' }}
     runs-on: ubuntu-latest
     outputs:
-      released-version: ${{ steps.release.outputs.released-version }}
-      tag-name: ${{ steps.release.outputs.tag-name }}
+      released-version: ${{ steps.git-flow.outputs.released-version || steps.in-place.outputs.released-version }}
+      tag-name: ${{ steps.git-flow.outputs.tag-name || steps.in-place.outputs.tag-name }}
     steps:
-      - name: Release
-        id: release
+      - name: Release (git-flow)
+        id: git-flow
+        if: ${{ inputs.release-mode == 'git-flow' }}
         uses: $/.github/actions/release
         with:
           build-tool: ${{ needs.detect.outputs.build-tool }}
@@ -174,6 +193,20 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           release-branch: ${{ inputs.release-branch }}
           develop-branch: ${{ inputs.develop-branch }}
+          release-version: ${{ inputs.release-version }}
+          next-snapshot-version: ${{ inputs.next-snapshot-version }}
+          github-token: ${{ secrets.RELEASE_GIT_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Release (in-place)
+        id: in-place
+        if: ${{ inputs.release-mode == 'in-place' }}
+        uses: $/.github/actions/release-in-place
+        with:
+          build-tool: ${{ needs.detect.outputs.build-tool }}
+          runtime-version: ${{ inputs.runtime-version || inputs.java-version }}
+          working-directory: ${{ inputs.working-directory }}
+          release-version: ${{ inputs.release-version }}
+          next-snapshot-version: ${{ inputs.next-snapshot-version }}
           github-token: ${{ secrets.RELEASE_GIT_TOKEN || secrets.GITHUB_TOKEN }}
 
   # ---------------------------------------------------------------------------
@@ -182,7 +215,7 @@ jobs:
   docker-promote:
     name: Docker Promote
     needs: [initialization, docker-build, release]
-    if: ${{ !inputs.skip-promote && !inputs.skip-release }}
+    if: ${{ !inputs.skip-promote && inputs.release-mode != 'none' }}
     runs-on: ubuntu-latest
     outputs:
       promote-refs: ${{ steps.promote.outputs.promote-refs }}
